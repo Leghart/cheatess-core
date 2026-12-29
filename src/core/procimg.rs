@@ -1,13 +1,11 @@
 use super::engine::{register_piece, Color};
 use crate::utils::error::CheatessResult;
-use image::{ImageBuffer, Rgba};
 
 pub use opencv::core::Mat;
 use opencv::geometry;
 use opencv::imgproc;
 use opencv::{
     core::{min_max_loc, Point, Rect, Scalar, CV_8UC4},
-    highgui::{self, destroy_window},
     prelude::*,
 };
 
@@ -43,19 +41,6 @@ static BLACK_NAMED_FIELDS: [((usize, usize), char); 12] = [
     ((3, 7), 'k'),
     ((4, 7), 'q'),
 ];
-
-pub fn show(image: &Mat, destroy: bool, title: &str) -> CheatessResult<()> {
-    highgui::imshow(title, &image)?;
-    loop {
-        if highgui::wait_key(0)? == 48 {
-            break;
-        }
-    }
-    if destroy {
-        destroy_window(title)?;
-    }
-    Ok(())
-}
 
 pub fn convert_board_to_bin(gray_board: &Mat, board_threshold: f64) -> CheatessResult<Mat> {
     let mut bin_board = Mat::default();
@@ -292,10 +277,10 @@ pub fn are_images_different(gray1: &Mat, gray2: &Mat, threshold: i32) -> Cheates
     let cell_w = gray1.cols() / 8;
     let cell_h = gray1.rows() / 8;
 
-    for row in 0..8 {
-        for col in 0..8 {
-            let x = col * cell_w;
-            let y = row * cell_h;
+    for row in 0usize..8 {
+        for col in 0usize..8 {
+            let x = (col as i32) * cell_w;
+            let y = (row as i32) * cell_h;
 
             let width = if col == 7 { gray1.cols() - x } else { cell_w };
             let height = if row == 7 { gray1.rows() - y } else { cell_h };
@@ -386,19 +371,27 @@ pub fn extract_pieces(
     Ok(result)
 }
 
-pub fn image_buffer_to_gray_mat(img: ImageBuffer<Rgba<u8>, Vec<u8>>) -> CheatessResult<Mat> {
-    let (width, height) = img.dimensions();
-    let mut mat =
-        Mat::new_rows_cols_with_default(height as i32, width as i32, CV_8UC4, Scalar::all(0.0))?;
+pub fn gray_bytes_to_mat(width: u32, height: u32, bytes: &[u8]) -> CheatessResult<Mat> {
+    let mut mat = Mat::new_rows_cols_with_default(
+        height as i32,
+        width as i32,
+        opencv::core::CV_8UC1,
+        Scalar::all(0.0),
+    )?;
+    mat.data_bytes_mut()?.copy_from_slice(bytes);
+    Ok(mat)
+}
 
-    let mat_data = mat.data_bytes_mut()?;
-    mat_data.copy_from_slice(img.as_raw());
+pub fn bgra_bytes_to_gray_mat(width: u32, height: u32, bytes: &[u8]) -> CheatessResult<Mat> {
+    let mut bgra_mat =
+        Mat::new_rows_cols_with_default(height as i32, width as i32, CV_8UC4, Scalar::all(0.0))?;
+    bgra_mat.data_bytes_mut()?.copy_from_slice(bytes);
 
     let mut gray_mat = Mat::default();
     imgproc::cvt_color(
-        &mat,
+        &bgra_mat,
         &mut gray_mat,
-        imgproc::COLOR_RGBA2GRAY,
+        imgproc::COLOR_BGRA2GRAY,
         0,
         opencv::core::AlgorithmHint::ALGO_HINT_DEFAULT,
     )?;
@@ -414,6 +407,56 @@ pub fn crop_mat(raw: &Mat, coords: &(u32, u32, u32, u32)) -> CheatessResult<Mat>
     };
 
     Ok(raw.roi(roi)?.try_clone()?)
+}
+
+pub fn get_changed_board_squares(
+    gray1: &Mat,
+    gray2: &Mat,
+    threshold: i32,
+) -> CheatessResult<Vec<(usize, usize)>> {
+    let cell_w = gray1.cols() / 8;
+    let cell_h = gray1.rows() / 8;
+    let mut changed = Vec::new();
+
+    for row in 0usize..8 {
+        for col in 0usize..8 {
+            let x = (col as i32) * cell_w;
+            let y = (row as i32) * cell_h;
+            let width = if col == 7 { gray1.cols() - x } else { cell_w };
+            let height = if row == 7 { gray1.rows() - y } else { cell_h };
+
+            let roi = Rect::new(x, y, width, height);
+            let patch1 = Mat::roi(gray1, roi)?;
+            let patch2 = Mat::roi(gray2, roi)?;
+
+            let mut thresh1 = Mat::default();
+            imgproc::threshold(
+                &patch1,
+                &mut thresh1,
+                50.0,
+                255.0,
+                imgproc::THRESH_BINARY_INV,
+            )?;
+
+            let mut thresh2 = Mat::default();
+            imgproc::threshold(
+                &patch2,
+                &mut thresh2,
+                50.0,
+                255.0,
+                imgproc::THRESH_BINARY_INV,
+            )?;
+
+            let nonzero1 = opencv::core::count_non_zero(&thresh1)?;
+            let nonzero2 = opencv::core::count_non_zero(&thresh2)?;
+
+            if (nonzero1 > threshold) != (nonzero2 > threshold) {
+                changed.push((row, col));
+            }
+        }
+    }
+
+    Ok(changed)
 }
 
 #[cfg(test)]

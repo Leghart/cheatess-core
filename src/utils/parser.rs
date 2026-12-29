@@ -24,18 +24,9 @@ struct RawArgs {
 
 #[derive(Debug, Clone, Subcommand)]
 enum Subparser {
-    Monitor(ReClap<MonitorArgs, Self>),
     Stockfish(ReClap<StockfishArgs, Self>),
     Imgproc(ReClap<ImgProcArgs, Self>),
     Engine(ReClap<EngineArgs, Self>),
-}
-
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[derive(Debug, Clone, Parser)]
-/// Monitor configuration. Allows to specify monitor to use
-pub struct MonitorArgs {
-    #[arg(short, long, default_value = None)]
-    pub name: Option<String>,
 }
 
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -125,7 +116,6 @@ pub struct CheatessArgs {
     #[cfg_attr(feature = "serde", serde(skip))]
     pub verbose: Verbosity<InfoLevel>,
     pub mode: Mode,
-    pub monitor: MonitorArgs,
     pub stockfish: StockfishArgs,
     pub proc_image: ImgProcArgs,
     pub engine: EngineArgs,
@@ -134,7 +124,7 @@ pub struct CheatessArgs {
 pub fn parse_args_from<I: IntoIterator<Item = T>, T: Into<String>>(iterator: I) -> CheatessArgs {
     let mut updated: Vec<String> = iterator.into_iter().map(Into::into).collect();
 
-    for subparser in ["monitor", "stockfish", "imgproc", "engine"] {
+    for subparser in ["stockfish", "imgproc", "engine"] {
         if !updated.contains(&subparser.to_string()) {
             updated.push(subparser.to_string());
         }
@@ -142,7 +132,6 @@ pub fn parse_args_from<I: IntoIterator<Item = T>, T: Into<String>>(iterator: I) 
 
     let args = RawArgs::parse_from(updated);
 
-    let mut monitor: Option<MonitorArgs> = None;
     let mut stockfish: Option<StockfishArgs> = None;
     let mut proc_image: Option<ImgProcArgs> = None;
     let mut engine: Option<EngineArgs> = None;
@@ -150,10 +139,6 @@ pub fn parse_args_from<I: IntoIterator<Item = T>, T: Into<String>>(iterator: I) 
     let mut next = args.subparser;
     while let Some(sub) = next {
         next = match sub {
-            Subparser::Monitor(rec) => {
-                monitor = Some(rec.inner);
-                (rec.next).map(|d| *d)
-            }
             Subparser::Stockfish(rec) => {
                 stockfish = Some(rec.inner);
                 (rec.next).map(|d| *d)
@@ -170,7 +155,6 @@ pub fn parse_args_from<I: IntoIterator<Item = T>, T: Into<String>>(iterator: I) 
     }
 
     CheatessArgs {
-        monitor: monitor.expect("Monitor hasn't been extracted"),
         stockfish: stockfish.expect("Stockfish hasn't been extracted"),
         proc_image: proc_image.expect("ImgProc hasn't been extracted"),
         engine: engine.expect("Engine hasn't been extracted"),

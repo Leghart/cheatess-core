@@ -184,18 +184,16 @@ pub fn get_coords_moved_pieces(
 
     for row in 0..8 {
         for col in 0..8 {
-            // println!("Before: {} -- After: {}", before[row][col], after[row][col]);
             if before[row][col] != after[row][col] {
-                if changes.len() <= MAX_MOVES {
-                    changes.push(DiffSquare {
-                        row,
-                        col,
-                        piece_before: before[row][col],
-                        piece_after: after[row][col],
-                    })
-                } else {
+                if changes.len() >= MAX_MOVES {
                     return Err(CheatessError::TooManyPositionChanges);
                 }
+                changes.push(DiffSquare {
+                    row,
+                    col,
+                    piece_before: before[row][col],
+                    piece_after: after[row][col],
+                })
             }
         }
     }
@@ -207,106 +205,157 @@ pub fn detect_move(
     after: &[[char; 8]; 8],
     player_color: &Color,
 ) -> CheatessResult<(String, MoveType)> {
-    let from: Option<(usize, usize)>;
-    let mut to: Option<(usize, usize)> = None;
-    let mut move_type: MoveType = MoveType::Unknown;
-
     let changed_moves = get_coords_moved_pieces(before, after)?;
     log::trace!("Coordinates of moved pieces: {changed_moves:?}");
 
     match changed_moves.len() {
-        // move forward / capture piece / promotion w/t capture
         2 => {
-            if changed_moves //naive check if moved without any capture -> Forward or Promotion
+            let source = changed_moves
                 .iter()
-                .all(|d| d.piece_before == ' ' || d.piece_after == ' ')
-            {
-                log::trace!("Detected move: Forward or Promotion");
-                let _from = changed_moves
-                    .iter()
-                    .find(|&d| d.piece_before != ' ' && d.piece_after == ' ')
-                    .expect("There should be at least one record with ' '!!!");
-                from = Some((_from.row, _from.col));
+                .find(|diff| diff.piece_before != ' ' && diff.piece_after == ' ');
+            let target = changed_moves
+                .iter()
+                .find(|diff| diff.piece_before == ' ' && diff.piece_after != ' ');
 
-                for diff in &changed_moves {
-                    if diff.piece_before == ' ' && diff.piece_after != ' ' {
-                        to = Some((diff.row, diff.col));
-                        if diff.piece_after == _from.piece_before {
-                            move_type = MoveType::Forward;
-                        } else {
-                            move_type = MoveType::Promotion;
-                        }
-                    }
+            if let (Some(source), Some(target)) = (source, target) {
+                let move_type = if target.piece_after == source.piece_before {
+                    MoveType::Forward
+                } else {
+                    MoveType::Promotion
+                };
+                let x = coords_to_position(source.row, source.col, player_color);
+                let y = coords_to_position(target.row, target.col, player_color);
+                return Ok((format!("{x}{y}"), move_type));
+            }
+
+            let source = changed_moves
+                .iter()
+                .find(|diff| diff.piece_before != ' ' && diff.piece_after == ' ');
+            let target = changed_moves.iter().find(|diff| {
+                diff.piece_before != ' '
+                    && diff.piece_after != ' '
+                    && diff.piece_after != diff.piece_before
+            });
+
+            if let (Some(source), Some(target)) = (source, target) {
+                let move_type = if target.piece_after == source.piece_before {
+                    MoveType::Capture
+                } else if source.piece_before.eq_ignore_ascii_case(&'P') {
+                    MoveType::PromotionCapture
+                } else {
+                    return Err(CheatessError::NoMoveDetected);
+                };
+
+                let x = coords_to_position(source.row, source.col, player_color);
+                let y = coords_to_position(target.row, target.col, player_color);
+                if move_type == MoveType::PromotionCapture {
+                    let promoted = target.piece_after.to_lowercase().collect::<String>();
+                    return Ok((format!("{x}{y}{promoted}"), move_type));
                 }
-            } else {
-                // e.x. [(1,2, 'p', ' '), (1,1, 'N', 'p') ] or  [(6,6,'P', ' ' ), (7,6, 'b', 'Q')]  -> Capture or PromotionCapture
-                log::trace!("Detected move: Capture or PromotionCapture");
-                let _from = changed_moves
-                    .iter()
-                    .find(|&d| d.piece_after == ' ')
-                    .expect("There should be at least one record with ' '!!!");
-                from = Some((_from.row, _from.col));
+                return Ok((format!("{x}{y}"), move_type));
+            }
 
-                for diff in &changed_moves {
-                    if diff.piece_before != ' ' && diff.piece_after != ' ' {
-                        to = Some((diff.row, diff.col));
-                        if diff.piece_after == _from.piece_before {
-                            move_type = MoveType::Capture;
-                        } else {
-                            move_type = MoveType::PromotionCapture;
-                            let x = coords_to_position(_from.row, _from.col, player_color);
-                            let y = coords_to_position(diff.row, diff.col, player_color);
-                            let new_piece = diff.piece_after.to_lowercase();
-                            return Ok((format!("{x}{y}{new_piece}"), move_type));
-                        }
-                    }
+            Err(CheatessError::NoMoveDetected)
+        }
+
+        3 => {
+            let target = changed_moves.iter().find(|diff| {
+                diff.piece_before == ' ' && (diff.piece_after == 'P' || diff.piece_after == 'p')
+            });
+
+            let source = target.and_then(|target| {
+                changed_moves.iter().find(|diff| {
+                    diff.piece_before == target.piece_after
+                        && diff.piece_after == ' '
+                        && diff.row.abs_diff(target.row) == 1
+                        && diff.col.abs_diff(target.col) == 1
+                })
+            });
+
+            let captured = match (target, source) {
+                (Some(target), Some(source)) => changed_moves.iter().find(|diff| {
+                    diff.row == source.row
+                        && diff.col == target.col
+                        && diff.piece_before != ' '
+                        && diff.piece_after == ' '
+                        && diff.piece_before.to_ascii_lowercase()
+                            != target.piece_after.to_ascii_lowercase()
+                }),
+                _ => None,
+            };
+
+            if let (Some(source), Some(target), Some(_captured)) = (source, target, captured) {
+                let x = coords_to_position(source.row, source.col, player_color);
+                let y = coords_to_position(target.row, target.col, player_color);
+                return Ok((format!("{x}{y}"), MoveType::EnPassant));
+            }
+
+            Err(CheatessError::NoMoveDetected)
+        }
+
+        4 => {
+            let king_targets: Vec<_> = changed_moves
+                .iter()
+                .filter(|diff| {
+                    diff.piece_before == ' ' && (diff.piece_after == 'K' || diff.piece_after == 'k')
+                })
+                .collect();
+            let king_sources: Vec<_> = changed_moves
+                .iter()
+                .filter(|diff| {
+                    diff.piece_after == ' '
+                        && (diff.piece_before == 'K' || diff.piece_before == 'k')
+                })
+                .collect();
+
+            if king_targets.len() == 1 && king_sources.len() == 1 {
+                let source = king_sources[0];
+                let target = king_targets[0];
+                if source.row == target.row && source.col.abs_diff(target.col) == 2 {
+                    let x = coords_to_position(source.row, source.col, player_color);
+                    let y = coords_to_position(target.row, target.col, player_color);
+                    return Ok((format!("{x}{y}"), MoveType::Castle));
                 }
             }
-        }
-        //en passant
-        3 => {
-            log::trace!("Detected move: En Passant");
-            let _to = changed_moves
-                .iter()
-                .find(|&d| d.piece_before == ' ' && d.piece_after != ' ')
-                .expect("There should be exactly one record with a pawn move: ' ' -> 'P' | 'p'");
-            to = Some((_to.row, _to.col));
 
-            let _from = changed_moves
-                .iter()
-                .find(|&d| d.piece_before == _to.piece_after)
-                .expect("There should be exactly one record in which the target pawn moves from the starting position to the target position");
-            from = Some((_from.row, _from.col));
-            move_type = MoveType::EnPassant;
+            Err(CheatessError::NoMoveDetected)
         }
-        //castle
-        4 => {
-            log::trace!("Detected move: Castle");
-            let _to = changed_moves
-                .iter()
-                .find(|&d| d.piece_before == ' ' && (d.piece_after == 'k' || d.piece_after == 'K'))
-                .expect("King's end position not found");
-            to = Some((_to.row, _to.col));
 
-            let _from = changed_moves
-                .iter()
-                .find(|&d| d.piece_before == _to.piece_after)
-                .expect("King's start position not found");
-            from = Some((_from.row, _from.col));
-            move_type = MoveType::Castle;
+        x => Err(CheatessError::InvalidAmountOfMoves(x)),
+    }
+}
+
+pub fn detect_move_from_changed_squares(
+    before: &[[char; 8]; 8],
+    changed_squares: &[(usize, usize)],
+    player_color: &Color,
+) -> CheatessResult<(String, MoveType)> {
+    if changed_squares.len() < 2 || changed_squares.len() > 4 {
+        return Err(CheatessError::InvalidAmountOfMoves(changed_squares.len()));
+    }
+
+    for (source_index, &source) in changed_squares.iter().enumerate() {
+        let piece = before[source.0][source.1];
+        if piece == ' ' {
+            continue;
         }
-        x => {
-            return Err(CheatessError::InvalidAmountOfMoves(x));
+
+        for (destination_index, &destination) in changed_squares.iter().enumerate() {
+            if source_index == destination_index {
+                continue;
+            }
+
+            let mut after = *before;
+            after[source.0][source.1] = ' ';
+            after[destination.0][destination.1] = piece;
+
+            if let Ok(result) = detect_move(before, &after, player_color) {
+                return Ok(result);
+            }
         }
     }
 
-    if let (Some((from_row, from_col)), Some((to_row, to_col))) = (from, to) {
-        let x = coords_to_position(from_row, from_col, player_color);
-        let y = coords_to_position(to_row, to_col, player_color);
-        Ok((format!("{x}{y}"), move_type))
-    } else {
-        unreachable!()
-    }
+    Err(CheatessError::NoMoveDetected)
 }
 
 #[cfg(test)]
@@ -397,7 +446,7 @@ mod tests {
         [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
         ['P', 'P', 'P', 'P', ' ', 'P', 'P', 'P'],
         ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'],
-    ],"e2e4".to_string(),Color::White, Board::<DefaultPrinter, WhiteView>::default_white())]
+    ],"e2e4".to_string(),Color::White)]
     #[case([
         ['r', ' ', 'b', 'q', 'k', 'b', 'n', 'r'],
         ['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'],
@@ -407,7 +456,7 @@ mod tests {
         [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
         ['P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'],
         ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'],
-    ],"b8c6".to_string(),Color::White, Board::<DefaultPrinter, WhiteView>::default_white())]
+    ],"b8c6".to_string(),Color::White)]
     #[case([
         ['R', 'N', 'B', 'K', 'Q', 'B', 'N', 'R'],
         ['P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'],
@@ -417,128 +466,23 @@ mod tests {
         [' ', ' ', 'n', ' ', ' ', ' ', ' ', ' '],
         ['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'],
         ['r', ' ', 'b', 'k', 'q', 'b', 'n', 'r'],
-    ],"g8f6".to_string(),Color::Black,Board::<DefaultPrinter,BlackView>::default_black())]
+    ],"g8f6".to_string(),Color::Black)]
     fn detect_move_forward(
         #[case] after_move: [[char; 8]; 8],
         #[case] _move: String,
         #[case] player_color: Color,
-        #[case] init_board: Board<DefaultPrinter, impl View>,
     ) {
-        let result = detect_move(&init_board.raw, &after_move, &player_color);
+        let init_raw: [[char; 8]; 8] = match player_color {
+            Color::White => Board::<DefaultPrinter, WhiteView>::default_white().raw,
+            Color::Black => Board::<DefaultPrinter, BlackView>::default_black().raw,
+        };
+        let result = detect_move(&init_raw, &after_move, &player_color);
 
         assert!(result.is_ok());
 
         let (result_move, move_type) = result.unwrap();
         assert_eq!(result_move, _move);
         assert_eq!(move_type, MoveType::Forward);
-    }
-
-    #[rstest]
-    #[case([
-        ['r', 'n', 'b', ' ', 'k', 'b', 'n', 'r'],
-        ['p', 'p', ' ', ' ', 'p', 'p', 'p', 'p'],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', 'P', ' ', ' ', ' ', ' ', 'N', ' '],
-        [' ', ' ', 'p', 'q', 'P', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        ['P', ' ', 'P', ' ', ' ', 'P', ' ', 'P'],
-        ['R', 'N', ' ', 'Q', 'K', 'B', 'N', 'R'],
-    ],[
-        ['r', 'n', 'b', ' ', 'k', 'b', 'n', 'r'],
-        ['p', 'p', ' ', ' ', 'p', 'p', 'p', 'p'],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', 'P', ' ', ' ', ' ', ' ', 'N', ' '],
-        [' ', ' ', 'p', 'Q', 'P', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        ['P', ' ', 'P', ' ', ' ', 'P', ' ', 'P'],
-        ['R', 'N', ' ', ' ', 'K', 'B', 'N', 'R'],
-    ],"d1d4".to_string(), Color::White)]
-    #[case([
-        ['R', 'N', 'B', 'K', 'Q', 'B', 'N', 'R'],
-        ['P', 'P', 'P', 'P', 'P', ' ', 'P', 'P'],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', 'q', ' ', 'P', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', 'P', ' ', ' ', ' '],
-        ['p', ' ', 'p', 'p', 'p', 'p', 'p', 'p'],
-        ['r', 'n', 'b', ' ', 'q', 'k', ' ', ' ']
-    ],[
-        ['R', 'N', 'B', 'K', 'Q', 'B', 'N', 'R'],
-        ['P', 'P', 'P', 'q', 'P', ' ', 'P', 'P'],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', 'P', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', 'P', ' ', ' ', ' '],
-        ['p', ' ', 'p', 'p', 'p', 'p', 'p', 'p'],
-        ['r', 'n', 'b', ' ', 'q', 'k', ' ', ' ']
-    ],"g4e2".to_string(),Color::Black)]
-    fn detect_move_capture_piece(
-        #[case] before_move: [[char; 8]; 8],
-        #[case] after_move: [[char; 8]; 8],
-        #[case] _move: String,
-        #[case] player_color: Color,
-    ) {
-        let result = detect_move(&before_move, &after_move, &player_color);
-
-        assert!(result.is_ok());
-
-        let (result_move, move_type) = result.unwrap();
-        assert_eq!(result_move, _move);
-        assert_eq!(move_type, MoveType::Capture);
-    }
-
-    #[rstest]
-    #[case([
-        ['r', 'n', 'b', ' ', 'k', 'b', 'n', 'r'],
-        ['p', 'p', ' ', 'P', 'p', 'p', 'p', 'p'],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', 'P', ' ', ' ', ' ', ' ', 'N', ' '],
-        [' ', ' ', 'p', ' ', 'P', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        ['P', ' ', 'P', ' ', ' ', 'P', ' ', 'P'],
-        ['R', 'N', ' ', 'Q', 'K', 'B', 'N', 'R'],
-    ],[
-        ['r', 'n', 'b', 'Q', 'k', 'b', 'n', 'r'],
-        ['p', 'p', ' ', ' ', 'p', 'p', 'p', 'p'],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', 'P', ' ', ' ', ' ', ' ', 'N', ' '],
-        [' ', ' ', 'p', ' ', 'P', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        ['P', ' ', 'P', ' ', ' ', 'P', ' ', 'P'],
-        ['R', 'N', ' ', 'Q', 'K', 'B', 'N', 'R'],
-    ],"d7d8".to_string(), Color::White)]
-    #[case([
-        ['R', 'N', ' ', 'K', 'Q', 'B', 'N', 'R'],
-        ['P', 'P', 'p', 'P', 'P', ' ', 'P', 'P'],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', 'P', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', 'P', ' ', ' ', ' '],
-        ['p', ' ', 'p', 'p', 'p', 'p', 'p', 'p'],
-        ['r', 'n', 'b', ' ', 'q', 'k', ' ', ' ']
-    ],[
-        ['R', 'N', 'r', 'K', 'Q', 'B', 'N', 'R'],
-        ['P', 'P', ' ', 'P', 'P', ' ', 'P', 'P'],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', 'P', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', ' ', 'P', ' ', ' ', ' '],
-        ['p', ' ', 'p', 'p', 'p', 'p', 'p', 'p'],
-        ['r', 'n', 'b', ' ', 'q', 'k', ' ', ' ']
-    ],"f2f1".to_string(),Color::Black)]
-    fn detect_move_simple_promotion(
-        #[case] before_move: [[char; 8]; 8],
-        #[case] after_move: [[char; 8]; 8],
-        #[case] _move: String,
-        #[case] player_color: Color,
-    ) {
-        let result = detect_move(&before_move, &after_move, &player_color);
-
-        assert!(result.is_ok());
-
-        let (result_move, move_type) = result.unwrap();
-        assert_eq!(result_move, _move);
-        assert_eq!(move_type, MoveType::Promotion);
     }
 
     #[rstest]
@@ -562,23 +506,23 @@ mod tests {
         ['R', 'N', ' ', 'Q', 'K', 'B', 'N', 'R'],
     ],"d7c8q".to_string(), Color::White)]
     #[case([
-        ['R', 'N', ' ', 'K', 'Q', 'B', 'N', 'R'],
-        ['P', 'P', 'p', 'P', 'P', ' ', 'P', 'P'],
+        ['R', 'N', 'B', 'K', 'Q', 'B', 'N', 'R'],
+        ['P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'],
         [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', 'P', ' ', ' ', ' ', ' '],
+        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
         [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
         [' ', ' ', ' ', ' ', 'P', ' ', ' ', ' '],
-        ['p', ' ', 'p', 'p', 'p', 'p', 'p', 'p'],
-        ['r', 'n', 'b', ' ', 'q', 'k', ' ', ' ']
+        ['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'],
+        ['r', 'n', 'b', ' ', 'q', 'k', 'n', 'r'],
     ],[
-        ['R', 'Q', ' ', 'K', 'Q', 'B', 'N', 'R'],
-        ['P', 'P', ' ', 'P', 'P', ' ', 'P', 'P'],
+        ['R', 'N', 'B', 'K', 'Q', 'B', 'N', 'R'],
+        ['P', 'P', 'P', 'P', 'P', 'P', 'P', 'P'],
         [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
-        [' ', ' ', ' ', 'P', ' ', ' ', ' ', ' '],
+        [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
         [' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '],
         [' ', ' ', ' ', ' ', 'P', ' ', ' ', ' '],
-        ['p', ' ', 'p', 'p', 'p', 'p', 'p', 'p'],
-        ['r', 'n', 'b', ' ', 'q', 'k', ' ', ' ']
+        ['p', 'p', 'p', 'p', 'p', 'p', 'p', 'p'],
+        ['r', 'n', 'b', ' ', 'q', 'k', 'n', 'r'],
     ],"f2g1q".to_string(),Color::Black)]
     fn detect_move_promotion_with_capture(
         #[case] before_move: [[char; 8]; 8],

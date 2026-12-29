@@ -13,20 +13,20 @@ clap = { version = "4.5.41", default-features = false, features = ["std", "help"
 clap-verbosity-flag = { version = "3.0.3", default-features = false, features=["log"] }
 image = { version = "0.25", default-features = false }
 log = { version = "0.4.27", default-features = false }
-opencv = { version = "0.100.1", default-features = false, features = ["clang-runtime", "imgproc", "highgui", "geometry"] }
+opencv = { version = "0.102.0", default-features = false, features = ["clang-runtime", "imgproc", "highgui", "geometry"] }
 regex = { version = "1.11.1", default-features = false, features = ["std", "unicode-perl"] }
 subprocess = { version = "0.2.9", default-features = false }
 text-colorizer = { version = "1.0.0", default-features = false }
 thiserror = { version = "2.0.16", default-features = false }
-xcap = { version = "0.9.8", default-features = false }
 serde = { version = "1.*", features = ["derive"], optional = true }
+pinray = "0.2.9"
 
 [features]
 serde = ["dep:serde"]
 
 [dev-dependencies]
 rstest = "0.24.0"
-opencv = { version = "0.100.1", default-features = false, features = ["imgcodecs"] }
+opencv = { version = "0.102.0", default-features = false, features = ["imgcodecs"] }
 clippy = "0.0.302"
 
 [profile.dev]
