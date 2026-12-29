@@ -184,6 +184,7 @@ pub fn get_coords_moved_pieces(
 
     for row in 0..8 {
         for col in 0..8 {
+            // println!("Before: {} -- After: {}", before[row][col], after[row][col]);
             if before[row][col] != after[row][col] {
                 if changes.len() <= MAX_MOVES {
                     changes.push(DiffSquare {

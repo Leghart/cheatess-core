@@ -65,9 +65,12 @@ fn game(args: utils::parser::CheatessArgs) -> utils::error::CheatessResult<()> {
 
     loop {
         let start = Instant::now();
-        let cropped =
-            utils::monitor::get_cropped_screen(&monitor, coords.0, coords.1, coords.2, coords.3)?; // ~15ms
-        let gray_board = core::procimg::image_buffer_to_gray_mat(cropped)?; // ~1ms
+        // let cropped =
+        //     utils::monitor::get_cropped_screen(&monitor, coords.0, coords.1, coords.2, coords.3)?; // ~15ms
+        let dupa = utils::monitor::capture_entire_screen(&monitor)?;
+        let dupa_gray = core::procimg::image_buffer_to_gray_mat(dupa)?;
+        let gray_board = core::procimg::crop_mat(&dupa_gray, &coords)?;
+        // let gray_board = core::procimg::image_buffer_to_gray_mat(cropped)?; // ~1ms
 
         if !core::procimg::are_images_different(
             &prev_board_mat,
@@ -233,7 +236,14 @@ fn config_mode(args: utils::parser::CheatessArgs) -> utils::error::CheatessResul
     let prev_board_arr = calc_board;
     let new_cropped =
         utils::monitor::get_cropped_screen(&monitor, coords.0, coords.1, coords.2, coords.3)?;
+    // let new_cropped = utils::monitor::get_cropped_screen(&monitor, 2287, 208, 775, 775)?;
     let new_board = core::procimg::image_buffer_to_gray_mat(new_cropped)?;
+
+    // let dupa = utils::monitor::capture_entire_screen(&monitor)?;
+    // let dupa_gray = core::procimg::image_buffer_to_gray_mat(dupa)?;
+    // let new_board = core::procimg::crop_mat(&dupa_gray, &coords)?;
+    println!("{:?}", coords);
+    core::procimg::show(&new_board, true, "AAAAA")?;
 
     if !core::procimg::are_images_different(
         &prev_board,
@@ -250,6 +260,13 @@ fn config_mode(args: utils::parser::CheatessArgs) -> utils::error::CheatessResul
         args.proc_image.piece_threshold,
         args.proc_image.board_threshold,
     )?;
+
+    let after = core::engine::create_board_from_data::<core::engine::DefaultPrinter>(
+        new_raw_board,
+        &player_color,
+    );
+
+    after.print(&mut io::stdout());
 
     let (detected_move, _) =
         core::engine::detect_move(prev_board_arr.raw(), &new_raw_board, &player_color)?;

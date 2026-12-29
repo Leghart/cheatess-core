@@ -3,12 +3,14 @@ use crate::utils::error::CheatessResult;
 use image::{ImageBuffer, Rgba};
 
 pub use opencv::core::Mat;
+use opencv::geometry;
 use opencv::imgproc;
 use opencv::{
     core::{min_max_loc, Point, Rect, Scalar, CV_8UC4},
     highgui::{self, destroy_window},
     prelude::*,
 };
+
 use std::sync::{Arc, Mutex};
 use std::thread;
 
@@ -251,16 +253,16 @@ pub fn get_board_region(gray: &Mat) -> CheatessResult<(u32, u32, u32, u32)> {
 
     for contour in contours {
         let mut approx = opencv::core::Vector::<Point>::new();
-        imgproc::approx_poly_dp(
+        geometry::approx_poly_dp(
             &contour,
             &mut approx,
-            0.02 * imgproc::arc_length(&contour, true)?,
+            0.02 * geometry::arc_length(&contour, true)?,
             true,
         )?;
 
-        if approx.len() == 4 && imgproc::is_contour_convex(&approx)? {
-            let area = imgproc::contour_area(&approx, false)?;
-            let bounding = imgproc::bounding_rect(&approx)?;
+        if approx.len() == 4 && geometry::is_contour_convex(&approx)? {
+            let area = geometry::contour_area(&approx, false)?;
+            let bounding = geometry::bounding_rect(&approx)?;
 
             let aspect_ratio = bounding.width as f32 / bounding.height as f32;
             if area > max_area && aspect_ratio > 0.8 && aspect_ratio < 1.2 {
@@ -393,7 +395,13 @@ pub fn image_buffer_to_gray_mat(img: ImageBuffer<Rgba<u8>, Vec<u8>>) -> Cheatess
     mat_data.copy_from_slice(img.as_raw());
 
     let mut gray_mat = Mat::default();
-    imgproc::cvt_color(&mat, &mut gray_mat, imgproc::COLOR_RGBA2GRAY, 0)?;
+    imgproc::cvt_color(
+        &mat,
+        &mut gray_mat,
+        imgproc::COLOR_RGBA2GRAY,
+        0,
+        opencv::core::AlgorithmHint::ALGO_HINT_DEFAULT,
+    )?;
     Ok(gray_mat)
 }
 
@@ -428,7 +436,14 @@ mod tests {
         .unwrap();
 
         let mut gray_mat = Mat::default();
-        imgproc::cvt_color(&raw, &mut gray_mat, imgproc::COLOR_RGBA2GRAY, 0).unwrap();
+        imgproc::cvt_color(
+            &raw,
+            &mut gray_mat,
+            imgproc::COLOR_RGBA2GRAY,
+            0,
+            opencv::core::AlgorithmHint::ALGO_HINT_DEFAULT,
+        )
+        .unwrap();
 
         let coords = get_board_region(&gray_mat).unwrap();
         let final_mat = crop_mat(&raw, &coords).unwrap();

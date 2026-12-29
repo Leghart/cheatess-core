@@ -27,6 +27,13 @@ fn select_monitor_from_iterable<M: MonitorLike>(
     name: Option<String>,
     monitors: Vec<M>,
 ) -> CheatessResult<M> {
+    for i in &monitors {
+        println!(
+            "Detected monitors: {:?} (primary={:?})",
+            i.name(),
+            i.is_primary()
+        );
+    }
     match name {
         Some(n) => {
             if let Some(m) = monitors
